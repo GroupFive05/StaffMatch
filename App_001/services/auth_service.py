@@ -16,6 +16,23 @@ EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "8"))
 _bearer = HTTPBearer()
 
 DEFAULT_PASSWORD = "init01"
+MIN_PASSWORD_LENGTH = 6
+
+
+def is_default_password(password: str) -> bool:
+    """True per la password iniziale di default (init01, in qualunque combinazione di maiuscole)."""
+    return str(password or "").strip().lower() == DEFAULT_PASSWORD
+
+
+def password_policy_error(new_password: str, current_password: str = ""):
+    """Messaggio d'errore se la nuova password non è accettabile, altrimenti None."""
+    if len(new_password or "") < MIN_PASSWORD_LENGTH:
+        return f"La nuova password deve avere almeno {MIN_PASSWORD_LENGTH} caratteri."
+    if is_default_password(new_password):
+        return "La nuova password non può essere la password iniziale di default."
+    if new_password == current_password:
+        return "La nuova password deve essere diversa da quella attuale."
+    return None
 
 def hash_password(password: str) -> str:
     return _bcrypt.hashpw(password.encode("utf-8"), _bcrypt.gensalt()).decode("utf-8")
@@ -45,7 +62,7 @@ def _to_current_user(access: dict) -> dict:
         "gruppi": [group] if group else [],
     }
 
-def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(_bearer)) -> dict:
+def _decode_user(credentials: HTTPAuthorizationCredentials):
     token = credentials.credentials
     exc = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                         detail="Token non valido o scaduto",
@@ -60,7 +77,18 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(_bearer
     user = db.sm_get_access(email)
     if not user or not user.get("is_active"):
         raise exc
+    return user, payload
+
+def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(_bearer)) -> dict:
+    user, payload = _decode_user(credentials)
+    if payload.get("must_change"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Cambio password richiesto al primo accesso")
     return _to_current_user(user)
+
+def get_current_user_pending(credentials: HTTPAuthorizationCredentials = Depends(_bearer)) -> dict:
+    """Come get_current_user, ma accetta anche i token con cambio password ancora da fare."""
+    return _to_current_user(_decode_user(credentials)[0])
 
 def require_groups(*groups: str):
     def checker(current_user: dict = Depends(get_current_user)):

@@ -128,6 +128,7 @@ _ACCESS_SELECT = """
            a.ACCESSGROUP AS access_group,
            a.ISACTIVE AS is_active,
            a.EID AS eid,
+           a.MUSTCHANGEPASSWORD AS must_change_password,
            s.LEVEL AS level,
            s.LEVELNAME AS level_name
     FROM STAFFMATCH_SM_ACCESS a
@@ -168,7 +169,7 @@ def sm_create_access(eid, group, password_hash):
     _execute(
         "INSERT INTO STAFFMATCH_SM_ACCESS (EMAIL, NOME, COGNOME, PASSWORDHASH, ACCESSGROUP, ISACTIVE, "
         "MUSTCHANGEPASSWORD, EID) VALUES (?,?,?,?,?,?,?,?)",
-        (res["email"].lower(), res["nome"], res["cognome"], password_hash, group, True, False, res["eid"]),
+        (res["email"].lower(), res["nome"], res["cognome"], password_hash, group, True, True, res["eid"]),
     )
     return res
 
@@ -177,6 +178,7 @@ def sm_update_access(access_email, **fields):
         "access_group": "ACCESSGROUP",
         "is_active": "ISACTIVE",
         "password_hash": "PASSWORDHASH",
+        "must_change_password": "MUSTCHANGEPASSWORD",
     }
     sets = [f"{columns[k]} = ?" for k in fields]
     _execute(

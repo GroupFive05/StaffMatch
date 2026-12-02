@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 from urllib.parse import quote
 import base64
 from datetime import date, datetime, timedelta
@@ -767,6 +768,105 @@ def nav(page: str):
     st.rerun()
 
 # ── LOGIN ──────────────────────────────────────────────────────────────────────
+def _app_public_url():
+    """URL pubblica del frontend: APP_URL, altrimenti quella assegnata da Cloud Foundry."""
+    url = os.getenv("APP_URL", "").strip()
+    if url:
+        return url.rstrip("/")
+    try:
+        uris = json.loads(os.getenv("VCAP_APPLICATION", "{}")).get("application_uris") or []
+    except ValueError:
+        uris = []
+    return f"https://{uris[0]}" if uris else "http://localhost:8501"
+
+
+def _access_mail_draft(nome, email, group, password, reset=False):
+    admin = (st.session_state.user or {}).get("nome", "")
+    subject = (
+        "MIRA – D&A Advisory Cockpit: your password has been reset"
+        if reset else "MIRA – D&A Advisory Cockpit: your access credentials"
+    )
+    intro = (
+        "your password for MIRA – D&A Advisory Cockpit has been reset."
+        if reset else
+        f"you have been granted access to MIRA – D&A Advisory Cockpit with the role {role_label(group)}."
+    )
+    body = (
+        f"Hi {nome},\n\n{intro}\n\n"
+        f"Link: {_app_public_url()}\n"
+        f"User ID: {email}\n"
+        f"Temporary password: {password}\n\n"
+        "At your first sign-in you will be asked to choose a new password "
+        "(it must be different from the temporary one and from the default password).\n\n"
+        f"Best regards,\n{admin}"
+    )
+    return {"to": email, "subject": subject, "body": body}
+
+
+def _show_access_mail_draft(state_key):
+    draft = st.session_state.get(state_key)
+    if not draft:
+        return
+    with st.container(border=True):
+        st.success(draft["headline"])
+        st.markdown("**✉️ Email ready to send**")
+        st.caption(f"To: {draft['to']}  ·  Subject: {draft['subject']}")
+        st.code(draft["body"], language=None)
+        mailto = f"mailto:{quote(draft['to'])}?subject={quote(draft['subject'])}&body={quote(draft['body'])}"
+        col_open, col_close, _ = st.columns([2, 1, 4])
+        col_open.link_button("✉️ Open email draft", mailto, type="primary")
+        if col_close.button("Close", key=f"{state_key}_close"):
+            del st.session_state[state_key]
+            st.rerun()
+        st.caption("The password appears only here: close this box once the email has been sent.")
+
+
+def show_force_change_password():
+    st.markdown("""
+<style>
+    [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"] {
+        display: none !important;
+    }
+</style>
+""", unsafe_allow_html=True)
+    _, center, _ = st.columns([1, 2, 1])
+    with center:
+        st.markdown('<p class="main-title">🔒 Choose a new password</p>', unsafe_allow_html=True)
+        st.caption(
+            "This is your first sign-in (or your password was reset). "
+            "Set a personal password to continue: it must be at least 6 characters, "
+            "different from the current one and from the default password."
+        )
+        with st.form("force_change_password", border=False):
+            current = st.text_input("Current password", type="password")
+            new = st.text_input("New password", type="password")
+            confirm = st.text_input("Confirm new password", type="password")
+            submitted = st.form_submit_button("Save and continue →", type="primary", use_container_width=True)
+        if submitted:
+            if not current or not new:
+                st.error("Fill in all the fields.")
+            elif new != confirm:
+                st.error("The two new passwords do not match.")
+            elif len(new) < 6:
+                st.error("The new password must be at least 6 characters.")
+            elif new.strip().lower() == "init01":
+                st.error("The new password cannot be the default password.")
+            elif new == current:
+                st.error("The new password must be different from the current one.")
+            else:
+                resp = api("POST", "/auth/change-password", json={
+                    "password_attuale": current, "nuova_password": new,
+                })
+                if resp is not None and resp.status_code == 200:
+                    st.session_state.token = resp.json()["access_token"]
+                    st.session_state.must_change_password = False
+                    st.session_state.pop("cached_groups", None)
+                    st.rerun()
+                elif resp is not None:
+                    st.error(_api_detail(resp))
+        st.markdown('<a href="?logout=1" target="_self">Sign out</a>', unsafe_allow_html=True)
+
+
 def show_login():
     st.markdown("""
 <style>
@@ -863,6 +963,7 @@ def show_login():
                     if resp.status_code == 200:
                         data = resp.json()
                         st.session_state.token = data["access_token"]
+                        st.session_state.must_change_password = bool(data.get("must_change_password"))
                         me = api("GET", "/auth/me")
                         if me and me.status_code == 200:
                             st.session_state.user = me.json()
@@ -2144,6 +2245,8 @@ def show_admin(groups):
         available = av_r.json() if av_r and av_r.status_code == 200 else []
         group_names = [g["nome"] for g in (grp_r.json() if grp_r and grp_r.status_code == 200 else [])]
 
+        _show_access_mail_draft("grant_mail_draft")
+
         if not available:
             st.info("Tutte le risorse hanno già un accesso.")
         else:
@@ -2169,7 +2272,15 @@ def show_admin(groups):
                             "eid": available[idx]["eid"], "group": grant_group, "password": grant_pwd,
                         })
                         if r and r.status_code == 201:
-                            st.success(f"✅ Accesso creato per {available[idx]['nome']} {available[idx]['cognome']}.")
+                            person = available[idx]
+                            draft = _access_mail_draft(
+                                person["nome"], person.get("email"), grant_group, grant_pwd
+                            )
+                            draft["headline"] = (
+                                f"✅ Accesso creato per {person['nome']} {person['cognome']}. "
+                                "Al primo accesso gli verrà chiesto di cambiare la password."
+                            )
+                            st.session_state["grant_mail_draft"] = draft
                             st.rerun()
                         else:
                             st.error(f"Errore: {_api_detail(r)}")
@@ -2177,6 +2288,7 @@ def show_admin(groups):
     with tab_edit_dip:
         st.markdown("### ✏️ Modifica accesso")
         st.caption("Anagrafica, livello e disponibilità si modificano dal tab **Resources**.")
+        _show_access_mail_draft("reset_mail_draft")
         acc_r = api("GET", "/access/")
         all_acc = acc_r.json() if acc_r and acc_r.status_code == 200 else []
         if not all_acc:
@@ -2219,7 +2331,15 @@ def show_admin(groups):
                         else:
                             r = api("POST", f"/access/{acc['access_email']}/reset-password", json={"password": new_pwd})
                             if r and r.status_code == 200:
-                                st.success("✅ Password aggiornata.")
+                                draft = _access_mail_draft(
+                                    acc.get("nome", ""), acc.get("email"), acc.get("access_group"),
+                                    new_pwd, reset=True,
+                                )
+                                draft["headline"] = (
+                                    "✅ Password aggiornata. Al prossimo accesso verrà chiesto di sceglierne una nuova."
+                                )
+                                st.session_state["reset_mail_draft"] = draft
+                                st.rerun()
                             else:
                                 st.error(f"Errore: {_api_detail(r)}")
 # ── RISORSA V2 ────────────────────────────────────────────────────────────────
@@ -7609,6 +7729,10 @@ def main():
 
     if not st.session_state.token:
         show_login()
+        return
+
+    if st.session_state.get("must_change_password"):
+        show_force_change_password()
         return
 
     groups = get_groups()

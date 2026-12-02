@@ -93,5 +93,9 @@ def update_active(access_email: str, body: ActiveUpdate, current_user: dict = De
 @router.post("/{access_email}/reset-password")
 def reset_password(access_email: str, body: PasswordReset, current_user: dict = Depends(auth_service.is_admin)):
     row = _get_access_or_404(access_email)
-    db.sm_update_access(row["access_email"], password_hash=auth_service.hash_password(body.password))
+    db.sm_update_access(
+        row["access_email"],
+        password_hash=auth_service.hash_password(body.password),
+        must_change_password=True,
+    )
     return {"email": row["email"]}

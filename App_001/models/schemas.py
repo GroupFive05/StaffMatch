@@ -179,6 +179,7 @@ class TokenResponse(BaseModel):
     nome: str
     cognome: str
     gruppi: list[str]
+    must_change_password: bool = False
 
 class ChangePasswordRequest(BaseModel):
     password_attuale: str
