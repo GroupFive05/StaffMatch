@@ -780,27 +780,18 @@ def _app_public_url():
     return f"https://{uris[0]}" if uris else "http://localhost:8501"
 
 
-def _access_mail_draft(nome, email, group, password, reset=False):
-    admin = (st.session_state.user or {}).get("nome", "")
-    subject = (
-        "MIRA – D&A Advisory Cockpit: your password has been reset"
-        if reset else "MIRA – D&A Advisory Cockpit: your access credentials"
-    )
-    intro = (
-        "your password for MIRA – D&A Advisory Cockpit has been reset."
-        if reset else
-        f"you have been granted access to MIRA – D&A Advisory Cockpit with the role {role_label(group)}."
-    )
-    body = (
-        f"Hi {nome},\n\n{intro}\n\n"
-        f"Link: {_app_public_url()}\n"
-        f"User ID: {email}\n"
-        f"Temporary password: {password}\n\n"
-        "At your first sign-in you will be asked to choose a new password "
-        "(it must be different from the temporary one and from the default password).\n\n"
-        f"Best regards,\n{admin}"
-    )
-    return {"to": email, "subject": subject, "body": body}
+def _access_mail_state(result, headline):
+    """Esito di creazione/reset accesso (con bozza mail) pronto per essere mostrato dopo il rerun."""
+    mail = result.get("mail") or {}
+    return {
+        "headline": headline,
+        "to": mail.get("to"),
+        "subject": mail.get("subject"),
+        "body": mail.get("body"),
+        "sent": bool(result.get("email_sent")),
+        "configured": bool(result.get("email_configured")),
+        "error": result.get("email_error"),
+    }
 
 
 def _show_access_mail_draft(state_key):
@@ -809,16 +800,22 @@ def _show_access_mail_draft(state_key):
         return
     with st.container(border=True):
         st.success(draft["headline"])
-        st.markdown("**✉️ Email ready to send**")
-        st.caption(f"To: {draft['to']}  ·  Subject: {draft['subject']}")
-        st.code(draft["body"], language=None)
-        mailto = f"mailto:{quote(draft['to'])}?subject={quote(draft['subject'])}&body={quote(draft['body'])}"
-        col_open, col_close, _ = st.columns([2, 1, 4])
-        col_open.link_button("✉️ Open email draft", mailto, type="primary")
-        if col_close.button("Close", key=f"{state_key}_close"):
+        if draft["sent"]:
+            st.markdown(f"**✉️ Email sent to {draft['to']}** with link, user ID and temporary password.")
+        else:
+            if draft["error"]:
+                st.error(f"The email could not be sent automatically ({draft['error']}). Use the draft below.")
+            elif not draft["configured"]:
+                st.info("Automatic sending is not configured yet: use the ready-made draft below.")
+            st.markdown("**✉️ Email ready to send**")
+            st.caption(f"To: {draft['to']}  ·  Subject: {draft['subject']}")
+            st.code(draft["body"], language=None)
+            mailto = f"mailto:{quote(draft['to'])}?subject={quote(draft['subject'])}&body={quote(draft['body'])}"
+            st.link_button("✉️ Open email draft", mailto, type="primary")
+            st.caption("The password appears only here: close this box once the email has been sent.")
+        if st.button("Close", key=f"{state_key}_close"):
             del st.session_state[state_key]
             st.rerun()
-        st.caption("The password appears only here: close this box once the email has been sent.")
 
 
 def show_force_change_password():
@@ -2270,17 +2267,15 @@ def show_admin(groups):
                     else:
                         r = api("POST", "/access/", json={
                             "eid": available[idx]["eid"], "group": grant_group, "password": grant_pwd,
+                            "app_url": _app_public_url(), "role_label": role_label(grant_group),
                         })
                         if r and r.status_code == 201:
                             person = available[idx]
-                            draft = _access_mail_draft(
-                                person["nome"], person.get("email"), grant_group, grant_pwd
-                            )
-                            draft["headline"] = (
+                            st.session_state["grant_mail_draft"] = _access_mail_state(
+                                r.json(),
                                 f"✅ Accesso creato per {person['nome']} {person['cognome']}. "
-                                "Al primo accesso gli verrà chiesto di cambiare la password."
+                                "Al primo accesso gli verrà chiesto di cambiare la password.",
                             )
-                            st.session_state["grant_mail_draft"] = draft
                             st.rerun()
                         else:
                             st.error(f"Errore: {_api_detail(r)}")
@@ -2329,16 +2324,15 @@ def show_admin(groups):
                         if len(new_pwd) < 6:
                             st.error("La password deve avere almeno 6 caratteri.")
                         else:
-                            r = api("POST", f"/access/{acc['access_email']}/reset-password", json={"password": new_pwd})
+                            r = api("POST", f"/access/{acc['access_email']}/reset-password", json={
+                                "password": new_pwd, "app_url": _app_public_url(),
+                                "role_label": role_label(acc.get("access_group") or ""),
+                            })
                             if r and r.status_code == 200:
-                                draft = _access_mail_draft(
-                                    acc.get("nome", ""), acc.get("email"), acc.get("access_group"),
-                                    new_pwd, reset=True,
+                                st.session_state["reset_mail_draft"] = _access_mail_state(
+                                    r.json(),
+                                    "✅ Password aggiornata. Al prossimo accesso verrà chiesto di sceglierne una nuova.",
                                 )
-                                draft["headline"] = (
-                                    "✅ Password aggiornata. Al prossimo accesso verrà chiesto di sceglierne una nuova."
-                                )
-                                st.session_state["reset_mail_draft"] = draft
                                 st.rerun()
                             else:
                                 st.error(f"Errore: {_api_detail(r)}")

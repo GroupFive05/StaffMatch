@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends
+from typing import Optional
 from pydantic import BaseModel, Field
-from services import auth_service, db
+from services import auth_service, db, mail_service
 
 router = APIRouter(prefix="/access", tags=["Accessi"])
 
@@ -9,6 +10,9 @@ class AccessCreate(BaseModel):
     eid: int
     group: str
     password: str = Field(min_length=6)
+    send_email: bool = True
+    app_url: Optional[str] = Field(default=None, max_length=300)
+    role_label: Optional[str] = Field(default=None, max_length=60)
 
 
 class GroupUpdate(BaseModel):
@@ -21,6 +25,9 @@ class ActiveUpdate(BaseModel):
 
 class PasswordReset(BaseModel):
     password: str = Field(min_length=6)
+    send_email: bool = True
+    app_url: Optional[str] = Field(default=None, max_length=300)
+    role_label: Optional[str] = Field(default=None, max_length=60)
 
 
 def _check_group(group: str):
@@ -66,7 +73,14 @@ def create_access(body: AccessCreate, current_user: dict = Depends(auth_service.
         res = db.sm_create_access(body.eid, body.group, auth_service.hash_password(body.password))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return {"eid": res["eid"], "email": res["email"], "group": body.group}
+    mail = mail_service.access_credentials_mail(
+        res["nome"], res["email"], body.role_label or body.group, body.password,
+        body.app_url, current_user.get("nome"),
+    )
+    return {
+        "eid": res["eid"], "email": res["email"], "group": body.group,
+        **mail_service.deliver_access_mail(mail, body.send_email),
+    }
 
 
 @router.patch("/{access_email}/group")
@@ -98,4 +112,8 @@ def reset_password(access_email: str, body: PasswordReset, current_user: dict = 
         password_hash=auth_service.hash_password(body.password),
         must_change_password=True,
     )
-    return {"email": row["email"]}
+    mail = mail_service.access_credentials_mail(
+        row["nome"], row["email"], body.role_label or row["access_group"], body.password,
+        body.app_url, current_user.get("nome"), reset=True,
+    )
+    return {"email": row["email"], **mail_service.deliver_access_mail(mail, body.send_email)}
