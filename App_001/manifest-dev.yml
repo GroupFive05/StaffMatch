@@ -6,6 +6,7 @@ applications:
       - python_buildpack
     command: uvicorn main:app --host 0.0.0.0 --port $PORT
     env:
+      ANS_ACCESS_EVENT_TYPE: AccessCredentials
       AICORE_AUTH_URL: https://accenture-genai-finance-it.authentication.eu10.hana.ondemand.com
       AICORE_BASE_URL: https://api.ai.prod.eu-central-1.aws.ml.hana.ondemand.com
       AICORE_CLIENT_ID: sb-af5178da-e562-4920-88ce-7420bb0a47e6!b579810|aicore!b540

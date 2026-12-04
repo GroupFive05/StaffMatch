@@ -789,6 +789,7 @@ def _access_mail_state(result, headline):
         "subject": mail.get("subject"),
         "body": mail.get("body"),
         "sent": bool(result.get("email_sent")),
+        "channel": result.get("email_channel"),
         "configured": bool(result.get("email_configured")),
         "error": result.get("email_error"),
     }
@@ -800,7 +801,15 @@ def _show_access_mail_draft(state_key):
         return
     with st.container(border=True):
         st.success(draft["headline"])
-        if draft["sent"]:
+        if draft["sent"] and draft.get("channel") == "ans":
+            st.markdown(
+                f"**✉️ Email request sent to {draft['to']}** through SAP Alert Notification "
+                "(link, user ID and temporary password)."
+            )
+            st.caption("Delivery is not confirmed by the service: if it does not arrive, use the draft below.")
+            with st.expander("Backup draft"):
+                st.code(draft["body"], language=None)
+        elif draft["sent"]:
             st.markdown(f"**✉️ Email sent to {draft['to']}** with link, user ID and temporary password.")
         else:
             if draft["error"]:

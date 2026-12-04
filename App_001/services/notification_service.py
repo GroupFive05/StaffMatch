@@ -38,6 +38,30 @@ def _token(creds: dict) -> str:
     return _token_cache["value"]
 
 
+def _post_event(event: dict) -> None:
+    creds = _credentials()
+    r = requests.post(
+        creds["url"].rstrip("/") + "/cf/producer/v1/resource-events",
+        json=event,
+        headers={"Authorization": f"Bearer {_token(creds)}"},
+        timeout=20,
+    )
+    r.raise_for_status()
+
+
+def send_access_credentials(to: str, subject: str, body: str) -> None:
+    """Evento dedicato alle credenziali d'accesso: il destinatario viaggia nei tag dell'evento."""
+    _post_event({
+        "eventType": os.getenv("ANS_ACCESS_EVENT_TYPE", "AccessCredentials"),
+        "resource": {"resourceName": "StaffMatch", "resourceType": "application"},
+        "severity": "INFO",
+        "category": "NOTIFICATION",
+        "subject": subject,
+        "body": body,
+        "tags": {"recipient": to, "mailType": "access-credentials"},
+    })
+
+
 def send_staffing_request(subject: str, body: str) -> None:
     creds = _credentials()
     event = {

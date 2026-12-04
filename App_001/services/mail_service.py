@@ -15,15 +15,26 @@ def _settings() -> dict:
     }
 
 
-def is_configured() -> bool:
+def _smtp_configured() -> bool:
     cfg = _settings()
     return bool(cfg["host"] and (cfg["sender"] or cfg["user"]))
+
+
+def channel():
+    """'ans' (SAP Alert Notification) se ANS_ACCESS_EVENT_TYPE è impostato, 'smtp' se configurato, altrimenti None."""
+    if os.getenv("ANS_ACCESS_EVENT_TYPE", "").strip():
+        return "ans"
+    return "smtp" if _smtp_configured() else None
+
+
+def is_configured() -> bool:
+    return channel() is not None
 
 
 def send_mail(to: str, subject: str, body: str) -> None:
     """Invio SMTP al solo destinatario indicato. Configurazione via SMTP_* (vedi _settings)."""
     cfg = _settings()
-    if not is_configured():
+    if not _smtp_configured():
         raise RuntimeError("SMTP non configurato")
 
     message = EmailMessage()
@@ -69,10 +80,18 @@ def access_credentials_mail(nome, email, role, password, app_url, admin_name, re
 
 def deliver_access_mail(mail: dict, send: bool) -> dict:
     """Invia la mail se richiesto e configurato; restituisce l'esito, sempre con la bozza."""
-    result = {"mail": mail, "email_sent": False, "email_configured": is_configured(), "email_error": None}
-    if send and result["email_configured"]:
+    via = channel()
+    result = {
+        "mail": mail, "email_sent": False, "email_configured": via is not None,
+        "email_channel": via, "email_error": None,
+    }
+    if send and via:
         try:
-            send_mail(mail["to"], mail["subject"], mail["body"])
+            if via == "ans":
+                from . import notification_service
+                notification_service.send_access_credentials(mail["to"], mail["subject"], mail["body"])
+            else:
+                send_mail(mail["to"], mail["subject"], mail["body"])
             result["email_sent"] = True
         except Exception as exc:
             result["email_error"] = f"{type(exc).__name__}: {exc}"
